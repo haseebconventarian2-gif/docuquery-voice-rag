@@ -38,6 +38,7 @@
 
     h1 { margin: 0 0 5px; font-size: 21px; }
     header p { margin: 0; color: #9da9c5; font-size: 13px; }
+    #voice-status { margin-top: 5px; color: #8f9bb8; }
 
     #messages {
       overflow-y: auto;
@@ -139,6 +140,20 @@
 
     button:disabled { opacity: 0.5; cursor: wait; }
 
+    #microphone {
+      background: #202c4a;
+      border: 1px solid #3a4665;
+    }
+
+    #microphone.recording {
+      background: #dc3654;
+      animation: pulse 1s infinite alternate;
+    }
+
+    @keyframes pulse {
+      to { box-shadow: 0 0 0 7px rgba(220, 54, 84, 0.18); }
+    }
+
     .typing { color: #aab5cf; animation: blink 0.8s infinite alternate; }
     @keyframes blink { to { opacity: 0.35; } }
 
@@ -156,6 +171,7 @@
     <header>
       <h1>✦ RAG Document Chat</h1>
       <p>Ask questions grounded in your indexed PDF documents</p>
+      <p id="voice-status" aria-live="polite">Voice mode ready</p>
     </header>
 
     <section id="messages" aria-live="polite">
@@ -165,6 +181,7 @@
     </section>
 
     <form id="chat-form">
+      <button id="microphone" type="button" aria-label="Start voice recording" aria-pressed="false">🎙</button>
       <textarea id="question" rows="1" placeholder="Ask a question..." required></textarea>
       <button id="send" type="submit" aria-label="Send">➜</button>
     </form>
@@ -174,7 +191,13 @@
     const form = document.querySelector("#chat-form");
     const input = document.querySelector("#question");
     const sendButton = document.querySelector("#send");
+    const microphoneButton = document.querySelector("#microphone");
+    const voiceStatus = document.querySelector("#voice-status");
     const messages = document.querySelector("#messages");
+    let mediaRecorder = null;
+    let audioChunks = [];
+    let microphoneStream = null;
+    let recordingTimeout = null;
 
     function appendInlineMarkdown(element, text) {
       const parts = text.split(/(\*\*[^*]+\*\*)/g);
@@ -242,7 +265,10 @@
         sources.forEach(item => {
           const source = document.createElement("div");
           source.className = "source";
-          source.textContent = `${item.source} — chunk ${item.chunk_id} (score ${item.score.toFixed(2)})`;
+          const location = item.page
+            ? `page ${item.page}, chunk ${item.chunk_id}`
+            : `chunk ${item.chunk_id}`;
+          source.textContent = `${item.source} — ${location} (score ${item.score.toFixed(2)})`;
           sourceList.appendChild(source);
         });
 
@@ -254,6 +280,127 @@
       messages.scrollTop = messages.scrollHeight;
       return row;
     }
+
+    function setBusy(isBusy) {
+      input.disabled = isBusy;
+      sendButton.disabled = isBusy;
+      microphoneButton.disabled = isBusy;
+    }
+
+    function plainSpeechText(text) {
+      return text
+        .replace(/```[\s\S]*?```/g, "")
+        .replace(/[*_#>`~-]/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+
+    function speakAnswer(text) {
+      if (!("speechSynthesis" in window)) {
+        voiceStatus.textContent = "Speech synthesis is not supported in this browser";
+        return;
+      }
+
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(plainSpeechText(text));
+      utterance.rate = 1;
+      utterance.pitch = 1;
+      utterance.onstart = () => { voiceStatus.textContent = "Speaking answer…"; };
+      utterance.onend = () => { voiceStatus.textContent = "Voice mode ready"; };
+      utterance.onerror = () => { voiceStatus.textContent = "Unable to speak the answer"; };
+      window.speechSynthesis.speak(utterance);
+    }
+
+    function preferredAudioType() {
+      const types = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"];
+      return types.find(type => MediaRecorder.isTypeSupported(type)) || "";
+    }
+
+    async function startRecording() {
+      if (!navigator.mediaDevices?.getUserMedia || !("MediaRecorder" in window)) {
+        addMessage("Voice recording is not supported in this browser.", "bot");
+        return;
+      }
+
+      window.speechSynthesis?.cancel();
+      try {
+        microphoneStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const mimeType = preferredAudioType();
+        mediaRecorder = mimeType
+          ? new MediaRecorder(microphoneStream, { mimeType })
+          : new MediaRecorder(microphoneStream);
+        audioChunks = [];
+
+        mediaRecorder.addEventListener("dataavailable", event => {
+          if (event.data.size > 0) audioChunks.push(event.data);
+        });
+        mediaRecorder.addEventListener("stop", sendVoiceRecording, { once: true });
+        mediaRecorder.start();
+
+        microphoneButton.classList.add("recording");
+        microphoneButton.setAttribute("aria-pressed", "true");
+        microphoneButton.setAttribute("aria-label", "Stop voice recording");
+        microphoneButton.textContent = "■";
+        voiceStatus.textContent = "Listening… click stop when finished";
+        recordingTimeout = setTimeout(stopRecording, 30000);
+      } catch (error) {
+        microphoneStream?.getTracks().forEach(track => track.stop());
+        voiceStatus.textContent = "Microphone permission was not granted";
+        addMessage("I could not access your microphone. Check your browser permission and try again.", "bot");
+        console.error(error);
+      }
+    }
+
+    function stopRecording() {
+      if (mediaRecorder?.state === "recording") mediaRecorder.stop();
+      clearTimeout(recordingTimeout);
+      microphoneStream?.getTracks().forEach(track => track.stop());
+      microphoneButton.classList.remove("recording");
+      microphoneButton.setAttribute("aria-pressed", "false");
+      microphoneButton.setAttribute("aria-label", "Start voice recording");
+      microphoneButton.textContent = "🎙";
+    }
+
+    async function sendVoiceRecording() {
+      const mimeType = mediaRecorder?.mimeType || "audio/webm";
+      const audioBlob = new Blob(audioChunks, { type: mimeType });
+      if (!audioBlob.size) return;
+
+      const voiceMessage = addMessage("🎙 Transcribing voice message…", "user");
+      const loadingMessage = addMessage("Listening and searching your documents…", "bot");
+      loadingMessage.querySelector(".bubble").classList.add("typing");
+      voiceStatus.textContent = "Processing voice message…";
+      setBusy(true);
+
+      const formData = new FormData();
+      const extension = mimeType.includes("ogg") ? "ogg" : "webm";
+      formData.append("file", audioBlob, `recording.${extension}`);
+
+      try {
+        const response = await fetch("/voice-chat", { method: "POST", body: formData });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || `Voice request failed: ${response.status}`);
+
+        voiceMessage.querySelector(".bubble").textContent = data.transcription
+          ? `🎙 ${data.transcription}`
+          : "🎙 No speech detected";
+        loadingMessage.remove();
+        speakAnswer(data.answer);
+      } catch (error) {
+        loadingMessage.remove();
+        addMessage(error.message || "Unable to process the voice message.", "bot");
+        voiceStatus.textContent = "Voice request failed";
+        console.error(error);
+      } finally {
+        setBusy(false);
+        input.focus();
+      }
+    }
+
+    microphoneButton.addEventListener("click", () => {
+      if (mediaRecorder?.state === "recording") stopRecording();
+      else startRecording();
+    });
 
     input.addEventListener("input", () => {
       input.style.height = "auto";
@@ -275,8 +422,7 @@
       addMessage(question, "user");
       input.value = "";
       input.style.height = "auto";
-      input.disabled = true;
-      sendButton.disabled = true;
+      setBusy(true);
 
       const loadingMessage = addMessage("Searching your documents...", "bot");
       loadingMessage.querySelector(".bubble").classList.add("typing");
@@ -297,8 +443,7 @@
         addMessage("Unable to get an answer. Check that FastAPI and Ollama are running.", "bot");
         console.error(error);
       } finally {
-        input.disabled = false;
-        sendButton.disabled = false;
+        setBusy(false);
         input.focus();
       }
     });

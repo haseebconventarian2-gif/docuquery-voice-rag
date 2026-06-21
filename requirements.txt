@@ -1,8 +1,11 @@
 fastapi
 uvicorn
 faiss-cpu
+langchain-text-splitters
 numpy
 pydantic
 pypdf
 requests
 sentence-transformers
+faster-whisper
+python-multipart

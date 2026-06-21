@@ -28,6 +28,7 @@ DocuQuery Starter is a simple foundation for learning and building Retrieval-Aug
 | 🧠 Local AI answers | Uses Qwen through Ollama—no external LLM API required |
 | 📚 Source references | Shows the filename, chunk ID, and similarity score |
 | 💬 Responsive interface | Includes a polished chat UI for desktop and mobile |
+| 🎙️ Voice conversations | Uses faster-whisper for local STT and browser speech synthesis for spoken answers |
 | 🔒 Local-first | Documents, embeddings, and model inference remain on your machine |
 | 🏢 On-premises | Runs on a local computer or private server without a cloud LLM API |
 | 🛠️ Starter architecture | Keeps the code intentionally simple for learning and extension |
@@ -56,6 +57,9 @@ flowchart LR
     G --> H[Qwen via Ollama]
     Q --> H
     H --> I[Grounded Answer]
+    M[Browser Microphone] --> W[faster-whisper STT]
+    W --> Q
+    I --> T[Browser speechSynthesis]
 ```
 
 ## 📁 Project Structure
@@ -77,11 +81,14 @@ chatbot_fiass/
 
 | Technology | Purpose |
 | --- | --- |
-| **Sentence Transformers** | Converts text and questions into embeddings |
+| **Sentence Transformers** | Converts text and questions into local embeddings |
 | **FAISS** | Stores embeddings and performs similarity search |
+| **LangChain Text Splitters** | Splits page text at natural boundaries with overlap |
 | **FastAPI** | Provides the web server and chat API |
 | **Qwen 3 1.7B** | Generates answers from retrieved context |
 | **Ollama** | Runs Qwen locally |
+| **faster-whisper** | Transcribes uploaded microphone audio locally |
+| **Web Speech API** | Speaks voice-chat answers inside the browser |
 | **HTML, CSS & JavaScript** | Powers the chat interface |
 
 ## ✅ Requirements
@@ -96,10 +103,14 @@ Python packages:
 fastapi
 uvicorn
 faiss-cpu
+langchain-text-splitters
 numpy
+pydantic
 pypdf
 requests
 sentence-transformers
+faster-whisper
+python-multipart
 ```
 
 ## 🚀 Getting Started
@@ -199,11 +210,21 @@ Response:
     {
       "score": 0.72,
       "source": "company_policy.pdf",
+      "page": 1,
       "chunk_id": 0
     }
   ]
 }
 ```
+
+### Ask with your voice
+
+```http
+POST /voice-chat
+Content-Type: multipart/form-data
+```
+
+Upload an audio file using the `file` field. The API response includes the transcription, detected language, grounded answer, and sources. In the web interface, microphone questions receive a spoken-only assistant answer; typed questions receive a text answer.
 
 ## 🛠 Troubleshooting
 
@@ -254,10 +275,10 @@ Rebuild the FAISS index and restart the FastAPI server.
 ## ⚙️ Current Configuration
 
 - Only PDF documents are indexed.
-- Text is split into 1,000-character chunks with a 200-character overlap.
+- Each PDF page is split at natural text boundaries into chunks of up to 1,000 characters with a 200-character overlap.
 - The three closest chunks are sent to Qwen.
 - Answers are restricted to the retrieved document context.
-- Source filenames, chunk IDs, and similarity scores are displayed below answers.
+- Source filenames, page numbers, chunk IDs, and similarity scores are displayed below answers.
 
 ---
 
