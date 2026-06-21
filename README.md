@@ -2,7 +2,7 @@
 
 # ✦ DocuQuery Starter
 
-### An open-source, beginner-friendly, on-premises RAG chatbot for PDF documents
+### An open-source, beginner-friendly, on-premises RAG voicebot for PDF documents
 
 DocuQuery Starter is a simple foundation for learning and building Retrieval-Augmented Generation applications. It keeps document storage, vector search, and AI inference within your own machine or private infrastructure.
 
